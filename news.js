@@ -5,6 +5,12 @@
 // Keep it plain and short. Never show a rate without its APR and the full rate disclaimer.
 window.NEWS = [
   {
+    date: "2026-12-01",
+    title: "2027 loan limits are here",
+    text: "Starting Jan. 1, the conforming loan limit rises to $855,400 in every KC metro county. Some buyers who'd need a jumbo loan this year may fit a conventional loan in 2027. Questions? Call me at (913) 687-7247.",
+    link: { url: "social/2026-12-01/video/loan-limits-2027.mp4", label: "Watch the video" }
+  },
+  {
     date: "2026-11-24",
     title: "Under contract? Don't let the holidays kill your deal",
     text: "Between now and closing, skip the store cards, job changes, co-signing and moving money around. Getting holiday cash? Call me first at (913) 687-7247. One quick call can save your closing!",
