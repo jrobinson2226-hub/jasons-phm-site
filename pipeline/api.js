@@ -129,8 +129,11 @@
   var mcp = {
     callTool: function (server, tool, input) {
       if (tool !== 'send_message') return Promise.reject(Object.assign(new Error('unsupported'), { code: 'unsupported' }));
-      var to = Array.isArray(input.to) ? input.to[0] : input.to;
-      return call('mail', { to: to, subject: input.subject, body: input.body });
+      // One address or a list; cc left out means the server copies Jason (agent emails), [] means no copy.
+      var to = Array.isArray(input.to) ? (input.to.length === 1 ? input.to[0] : input.to) : input.to;
+      var p = { to: to, subject: input.subject, body: input.body };
+      if (input.cc != null) p.cc = input.cc;
+      return call('mail', p);
     }
   };
 
