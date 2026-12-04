@@ -1170,7 +1170,7 @@ function followView(){
   const wrap=h('div',{class:'fmain'});
   page.append(wrap,calView());
   const rdCount=allDeals().filter(d=>d.stage==='realdeal').length;
-  wrap.append(h('div',{class:'bar'},h('h1',{text:'Follow-ups'}),rdCount?h('button',{class:'btn',onclick:startWalk,text:`Walk through Real Deals (${rdCount})`}):null,whoSeg()));
+  wrap.append(h('div',{class:'bar'},h('h1',{text:'Follow-ups'}),rdCount?h('button',{class:'btn',onclick:startWalk,text:`Pipeline Review (${rdCount})`}):null,whoSeg()));
   if(S.banner)wrap.append(h('div',{class:'banner',text:S.banner}));
   wrap.append(h('button',{class:'btn addtoggle',type:'button','aria-expanded':String(!!S.addOpen),onclick:()=>{S.addOpen=!S.addOpen;render();},text:S.addOpen?'Hide new follow-up':'+ New follow-up'}),addLine());
   if(!items.length){
@@ -1286,7 +1286,7 @@ function boardView(){
   const showSide=!!S.showSide;
   const rdCount=deals.filter(d=>d.stage==='realdeal').length;
   wrap.append(h('div',{class:'bar'},h('h1',{text:'Pipeline'}),
-    rdCount?h('button',{class:'btn primary',onclick:startWalk,text:`Walk through Real Deals (${rdCount})`}):null,
+    rdCount?h('button',{class:'btn primary',onclick:startWalk,text:`Pipeline Review (${rdCount})`}):null,
     h('button',{class:'btn',onclick:()=>{S.showSide=!showSide;render();},text:showSide?'Hide Nurture & Dead':'Show Nurture & Dead'}),
     (()=>{if(!S.isOwner||!showSide)return null;const cut=Date.now()-60*864e5;const n=deals.filter(d=>d.stage==='dead'&&!d.archived&&new Date(d.stageSince||0).getTime()<cut).length;
       return n?h('button',{class:'btn',onclick:archiveOldDead,title:'Keeps names, dates, reasons and amounts for the dashboard; drops notes and follow-ups',text:`Archive Dead files over 60 days (${n})`}):null;})()));
@@ -1798,9 +1798,7 @@ function walkView(){
   const close=()=>{S.modal=null;S.walk=null;render();};
   const w=S.walk;let d=null;
   while(w&&w.i<w.ids.length&&!(d=findDeal(w.ids[w.i])))w.i++;
-  if(!d){return h('div',{},h('div',{class:'scrim',onclick:close}),h('div',{class:'modal'},h('div',{class:'box'},
-    h('div',{class:'dh'},h('h2',{text:'All done'}),h('button',{class:'x',type:'button',onclick:close,text:'Close'})),
-    h('div',{style:'padding:16px',class:'note',text:'You walked through every Real Deal. Due dates now fill in from the contract and close dates you entered.'}))));}
+  if(!d)return walkEmailView(w,close);
   const k=x=>`w-${d.id}-${x}`;
   const inp=(label,key,type='text',full)=>h('label',{class:full?'full':null},label,h('input',{id:k(key),'data-keep':k(key),type,value:type==='tel'?fmtPhone(d[key]):(d[key]||'')}));
   const ms=MILESTONES.filter(m=>m.g==='realdeal'&&m.k!=='fundConf');
@@ -1852,6 +1850,67 @@ function walkView(){
           h('div',{class:'stagepick',text:`Real Deal ${w.i+1} of ${w.ids.length}`})),
         h('div',{class:'meter',style:'border-radius:0','aria-hidden':'true'},h('i',{style:`width:${Math.round(100*(w.i)/w.ids.length)}%`})),
         f)));
+}
+
+/* ---------- Pipeline Review: last step, email the updates ---------- */
+const REVIEW_RECIPIENTS=[
+  {k:'me',l:'Myself (Jason)',e:'jason.robinson@phmloans.com',on:true},
+  {k:'suzanne',l:'Suzanne Sanders',e:'suzanne.sanders@phmloans.com',on:true},
+  {k:'gerri',l:'Gerri Ruben (processor)',e:'gerri.ruben@phmloans.com',on:false}];
+function reviewEmail(ids){
+  const today=new Date(),cut=Date.now()-10*864e5;
+  const deals=ids.map(findDeal).filter(Boolean);
+  const ms=MILESTONES.filter(m=>m.g==='realdeal'&&m.k!=='fundConf');
+  const parts=deals.map((d,i)=>{
+    const head=[`${i+1}. ${d.name||'Unnamed file'}`];
+    const meta=[d.closeDate?`Closes ${fmtDay(d.closeDate)}`:'Close date not set',d.program||null,d.agentName?`Agent: ${d.agentName}`:null].filter(Boolean).join(' · ');
+    const items=ms.map(m=>({m,i:msInfo(d,m)})).filter(x=>!x.i.skipped);
+    const done=items.filter(x=>x.i.done).map(x=>`   ✓ ${x.m.l}`);
+    const open=items.filter(x=>!x.i.done).map(x=>`   ☐ ${x.m.l}`);
+    const notes=(d.notes||[]).filter(n=>n&&n.at&&new Date(n.at).getTime()>=cut).map(n=>`   - ${noteStamp(n)}: ${n.text}`);
+    return [head[0],'   '+meta,'','  Done:',...(done.length?done:['   (none yet)']),'','  Still open:',...(open.length?open:['   (all checked off)']),'',
+      '  Notes (last 10 days):',...(notes.length?notes:['   (no notes in the last 10 days)'])].join('\n');
+  });
+  const dateStr=today.toLocaleDateString([], {weekday:'short',month:'short',day:'numeric'});
+  return {subject:`Pipeline Review: ${dateStr} (${deals.length} Real Deal${deals.length===1?'':'s'})`,
+    body:`Here's where our Real Deals stand after today's Pipeline Review.\n\n${parts.join('\n\n----------\n\n')}`};
+}
+function walkEmailView(w,close){
+  const ids=w?w.ids:[];
+  const k=x=>`rv-${x}`;
+  const err=h('div',{class:'err','aria-live':'polite'});
+  const picked=()=>REVIEW_RECIPIENTS.filter(r=>{const el=document.getElementById(k(r.k));return el?el.checked:r.on;});
+  const sendBtn=h('button',{class:'btn primary',type:'button',text:S.isOwner?'Send email':'Open in my email app'});
+  async function send(){
+    err.textContent='';const to=picked();
+    if(!to.length){err.textContent='Check at least one person to email.';return;}
+    const {subject,body}=reviewEmail(ids);
+    if(!S.isOwner){location.href=`mailto:${to.map(r=>r.e).join(',')}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body+SIG)}`;return;}
+    sendBtn.disabled=true;sendBtn.textContent='Sending…';
+    // The server sends to one address at a time and always copies Jason, so Jason gets his copy through the cc.
+    const others=to.filter(r=>r.k!=='me');const targets=others.length?others:to;
+    const sent=[];
+    try{
+      const mcp=await claude.use('mcp');
+      if(!mcp)throw new Error('no mail');
+      for(const r of targets){await mcp.callTool('Gmail','send_message',{to:[r.e],cc:[WORK_EMAIL],subject,body:body+SIG});sent.push(r);}
+      toast(`Pipeline Review emailed to ${to.map(r=>r.l.split(' ')[0]).join(', ')}`,3200);close();
+    }catch(e){
+      sendBtn.disabled=false;sendBtn.textContent='Send email';
+      err.textContent=(sent.length?`Sent to ${sent.map(r=>r.l.split(' ')[0]).join(', ')}, but not the rest. `:'')+'The email may not have gone out. Check your Sent folder before resending.';
+    }
+  }
+  sendBtn.onclick=send;
+  return h('div',{},h('div',{class:'scrim',onclick:close}),
+    h('div',{class:'modal',role:'dialog','aria-modal':'true','aria-label':'Email the Pipeline Review',onkeydown:e=>{if(e.key==='Escape')close();}},
+      h('div',{class:'box'},
+        h('div',{class:'dh'},h('h2',{text:'All done: email the updates?'}),h('button',{class:'x',type:'button',onclick:close,text:'Close'})),
+        h('div',{style:'padding:16px;display:grid;gap:12px'},
+          h('div',{class:'note',text:`You walked through every Real Deal. Send a recap of each file's checklist ("Already done? Check it off") and its notes from the last 10 days.`}),
+          h('div',{class:'mgroup',text:'Send to'}),
+          h('div',{style:'display:grid;gap:8px'},REVIEW_RECIPIENTS.map(r=>h('label',{class:'check'},h('input',{type:'checkbox',id:k(r.k),'data-keep':k(r.k),checked:r.on}),`${r.l} · ${r.e}`))),
+          err,
+          h('div',{class:'foot'},h('button',{class:'btn',type:'button',onclick:close,text:'Skip email'}),sendBtn)))));
 }
 
 /* ---------- contract details: PreQual / PreApproved -> Real Deal ---------- */
