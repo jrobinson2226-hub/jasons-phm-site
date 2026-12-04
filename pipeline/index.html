@@ -1859,21 +1859,31 @@ const REVIEW_RECIPIENTS=[
   {k:'gerri',l:'Gerri Ruben (processor)',e:'gerri.ruben@phmloans.com',on:false}];
 function reviewEmail(ids){
   const today=new Date(),cut=Date.now()-10*864e5;
+  const t0=new Date(today.getFullYear(),today.getMonth(),today.getDate());
+  const daysTo=s=>{const x=parseDay(s);return x?Math.round((x-t0)/864e5):null;};
+  const when=n=>n===0?'today':n===1?'tomorrow':n<0?`${-n} day${n===-1?'':'s'} ago`:`in ${n} days`;
   const deals=ids.map(findDeal).filter(Boolean);
   const ms=MILESTONES.filter(m=>m.g==='realdeal'&&m.k!=='fundConf');
+  const DEADLINES=['dlInsp','dlAppr','dlFin'];
   const parts=deals.map((d,i)=>{
-    const head=[`${i+1}. ${d.name||'Unnamed file'}`];
-    const meta=[d.closeDate?`Closes ${fmtDay(d.closeDate)}`:'Close date not set',d.program||null,d.agentName?`Agent: ${d.agentName}`:null].filter(Boolean).join(' · ');
-    const items=ms.map(m=>({m,i:msInfo(d,m)})).filter(x=>!x.i.skipped);
-    const done=items.filter(x=>x.i.done).map(x=>`   ✓ ${x.m.l}`);
-    const open=items.filter(x=>!x.i.done).map(x=>`   ☐ ${x.m.l}`);
+    const head=[`${i+1}. ${d.name||'Unnamed file'}`,d.closeDate?`closes ${fmtDay(d.closeDate)}`:'no close date',d.program||null].filter(Boolean).join(' · ');
+    const L=[head];
+    // Rate lock: flag it when it expires within 10 days (or already has) and hasn't been checked off
+    const lockDone=msInfo(d,MILESTONES.find(m=>m.k==='dlLock')||{k:'dlLock'}).done;
+    const ld=daysTo(d.lockExp);
+    if(ld!=null&&ld<=10&&!lockDone)L.push(`   ⚠ Rate lock ${ld<0?'EXPIRED':'expires'} ${fmtDay(d.lockExp)} (${when(ld)})`);
+    // Open items only; contract deadlines only when a date is entered; rate lock shows as the flag above
+    const open=ms.filter(m=>m.k!=='dlLock').map(m=>({m,i:msInfo(d,m)}))
+      .filter(x=>!x.i.skipped&&!x.i.done&&!(DEADLINES.includes(x.m.k)&&!d[x.m.field]))
+      .map(x=>`   ☐ ${x.m.l}${x.m.field&&d[x.m.field]?`: ${fmtDay(d[x.m.field])}`:''}`);
+    L.push(...(open.length?open:['   ✓ Everything checked off']));
     const notes=(d.notes||[]).filter(n=>n&&n.at&&new Date(n.at).getTime()>=cut).map(n=>`   - ${noteStamp(n)}: ${n.text}`);
-    return [head[0],'   '+meta,'','  Done:',...(done.length?done:['   (none yet)']),'','  Still open:',...(open.length?open:['   (all checked off)']),'',
-      '  Notes (last 10 days):',...(notes.length?notes:['   (no notes in the last 10 days)'])].join('\n');
+    if(notes.length)L.push('   Notes (last 10 days):',...notes);
+    return L.join('\n');
   });
   const dateStr=today.toLocaleDateString([], {weekday:'short',month:'short',day:'numeric'});
   return {subject:`Pipeline Review: ${dateStr} (${deals.length} Real Deal${deals.length===1?'':'s'})`,
-    body:`Here's where our Real Deals stand after today's Pipeline Review.\n\n${parts.join('\n\n----------\n\n')}`};
+    body:`Open items on our Real Deals after today's Pipeline Review (done items left off).\n\n${parts.join('\n\n')}`};
 }
 function walkEmailView(w,close){
   const ids=w?w.ids:[];
@@ -1904,7 +1914,7 @@ function walkEmailView(w,close){
       h('div',{class:'box'},
         h('div',{class:'dh'},h('h2',{text:'All done: email the updates?'}),h('button',{class:'x',type:'button',onclick:close,text:'Close'})),
         h('div',{style:'padding:16px;display:grid;gap:12px'},
-          h('div',{class:'note',text:`You walked through every Real Deal. Send a recap of each file's checklist ("Already done? Check it off") and its notes from the last 10 days.`}),
+          h('div',{class:'note',text:`You walked through every Real Deal. Send a short recap: each file's open items, rate locks expiring within 10 days, and notes from the last 10 days.`}),
           h('div',{class:'mgroup',text:'Send to'}),
           h('div',{style:'display:grid;gap:8px'},REVIEW_RECIPIENTS.map(r=>h('label',{class:'check'},h('input',{type:'checkbox',id:k(r.k),'data-keep':k(r.k),checked:r.on}),`${r.l} · ${r.e}`))),
           err,
