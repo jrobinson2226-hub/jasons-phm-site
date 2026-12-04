@@ -413,7 +413,7 @@ a.tel:hover{color:var(--accent,#1a5fb4)}
 </footer>
 <div id="layer"></div>
 <script src="config.js?v=2"></script>
-<script src="api.js?v=2"></script>
+<script src="api.js?v=3"></script>
 <script>
 (() => {
 /* ---------- definitions ---------- */
@@ -1887,17 +1887,15 @@ function walkEmailView(w,close){
     const {subject,body}=reviewEmail(ids);
     if(!S.isOwner){location.href=`mailto:${to.map(r=>r.e).join(',')}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body+SIG)}`;return;}
     sendBtn.disabled=true;sendBtn.textContent='Sending…';
-    // The server sends to one address at a time and always copies Jason, so Jason gets his copy through the cc.
-    const others=to.filter(r=>r.k!=='me');const targets=others.length?others:to;
-    const sent=[];
+    // One email to everyone checked; no automatic copy (Jason gets it only if "Myself" is checked).
     try{
       const mcp=await claude.use('mcp');
       if(!mcp)throw new Error('no mail');
-      for(const r of targets){await mcp.callTool('Gmail','send_message',{to:[r.e],cc:[WORK_EMAIL],subject,body:body+SIG});sent.push(r);}
+      await mcp.callTool('Gmail','send_message',{to:to.map(r=>r.e),cc:[],subject,body:body+SIG});
       toast(`Pipeline Review emailed to ${to.map(r=>r.l.split(' ')[0]).join(', ')}`,3200);close();
     }catch(e){
       sendBtn.disabled=false;sendBtn.textContent='Send email';
-      err.textContent=(sent.length?`Sent to ${sent.map(r=>r.l.split(' ')[0]).join(', ')}, but not the rest. `:'')+'The email may not have gone out. Check your Sent folder before resending.';
+      err.textContent='The email may not have gone out. Check your Sent folder before resending.';
     }
   }
   sendBtn.onclick=send;
