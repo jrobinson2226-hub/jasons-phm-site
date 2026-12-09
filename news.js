@@ -5,6 +5,11 @@
 // Keep it plain and short. Never show a rate without its APR and the full rate disclaimer.
 window.NEWS = [
   {
+    date: "2026-12-08",
+    title: "Big Fed headline this week? Call before you hit pause",
+    text: "Wednesday's Fed news will be loud. Before you change your plans, call me at (913) 687-7247 and we'll look at your real numbers together."
+  },
+  {
     date: "2026-12-01",
     title: "2027 loan limits are here",
     text: "Starting Jan. 1, the conforming loan limit rises to $855,400 in every KC metro county. Some buyers who'd need a jumbo loan this year may fit a conventional loan in 2027. Questions? Call me at (913) 687-7247.",
