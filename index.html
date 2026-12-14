@@ -512,6 +512,11 @@ sup{font-size:.6em;line-height:0}
 .news-list b{font-family:var(--display);font-weight:500;font-size:20px;line-height:1.25;color:var(--navy)}
 .news-list p{font-size:15.5px;color:var(--ink-2)}
 .news-list a{font-size:15px;font-weight:700}
+.news-imgs{display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;padding:6px 0 4px;margin-top:4px;-webkit-overflow-scrolling:touch}
+.news-imgs a{flex:0 0 auto;width:min(44%,190px);scroll-snap-align:start;border-radius:10px;overflow:hidden;border:1px solid var(--line);background:var(--ivory);line-height:0}
+.news-imgs a:only-child{width:min(70%,300px)}
+.news-imgs img{width:100%;height:auto;display:block}
+.news-imgs a:focus-visible{outline:3px solid var(--navy);outline-offset:2px}
 .tools{display:grid;gap:10px}
 .tool-link{display:grid;grid-template-columns:44px 1fr auto;gap:2px 14px;align-items:center;padding:14px 16px;background:var(--ivory);border-radius:var(--r);text-decoration:none;color:var(--ink);transition:background-color .15s}
 .tool-link:hover{background:var(--ivory-2)}
@@ -1124,6 +1129,17 @@ footer a{color:#F5F2EC}
     var b = document.createElement('b'); b.textContent = n.title || '';
     var p = document.createElement('p'); p.textContent = n.text || '';
     li.append(t,b,p);
+    var imgs = Array.isArray(n.images) ? n.images.filter(function(u){ return typeof u==='string' && u; }).slice(0,6) : [];
+    if(imgs.length){
+      var strip=document.createElement('div'); strip.className='news-imgs';
+      imgs.forEach(function(u,i){
+        var ia=document.createElement('a'); ia.href=u; ia.target='_blank'; ia.rel='noopener';
+        ia.setAttribute('aria-label',(n.title||'Update')+', image '+(i+1)+' of '+imgs.length+' (opens full size)');
+        var im=document.createElement('img'); im.src=u; im.loading='lazy'; im.alt=''; im.decoding='async';
+        ia.appendChild(im); strip.appendChild(ia);
+      });
+      li.appendChild(strip);
+    }
     if(n.link && n.link.url){ var a=document.createElement('a'); a.href=n.link.url; a.textContent=n.link.label||'Learn more'; if(/^https?:/.test(n.link.url)){a.target='_blank';a.rel='noopener';} li.appendChild(a); }
     ul.appendChild(li);
   });

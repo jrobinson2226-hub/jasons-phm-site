@@ -1,7 +1,8 @@
 // Latest updates shown near the top of the Program Finder.
 // Newest first. The page shows the first 3 posts.
 // A post dated in the future stays hidden until that date (local time).
-// Each post: date (YYYY-MM-DD), title, text (1-2 short sentences), optional link {url, label}.
+// Each post: date (YYYY-MM-DD), title, text (1-2 short sentences), optional link {url, label},
+// optional images: ["social/<date>/...png", ...] (up to 6, shown as a swipeable strip; tap opens full size).
 // Keep it plain and short. Never show a rate without its APR and the full rate disclaimer.
 window.NEWS = [
   {
