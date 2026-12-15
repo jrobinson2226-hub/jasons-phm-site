@@ -6,6 +6,12 @@
 // Keep it plain and short. Never show a rate without its APR and the full rate disclaimer.
 window.NEWS = [
   {
+    date: "2026-12-15",
+    title: "Stuck on a decision? Let's put it on one page",
+    text: "Stuck between two good options? Put more down, or keep cash for the furnace that's older than your dog? Take a price cut, or a seller credit? Pay points, or skip them? Send me the price and the question, and I'll send back a one-page side-by-side with your real numbers. Call or text (913) 687-7247.",
+    images: ["social/2026-12-15/custom/02-payment-or-cash.png", "social/2026-12-15/custom/03-price-cut-or-credit.png", "social/2026-12-15/custom/04-points-break-even.png"]
+  },
+  {
     date: "2026-12-08",
     title: "Big Fed headline this week? Call before you hit pause",
     text: "Wednesday's Fed news will be loud. Before you change your plans, call me at (913) 687-7247 and we'll look at your real numbers together."
