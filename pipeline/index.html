@@ -2127,11 +2127,11 @@ async function saveNewAgent(a){
 async function sendThanks(agent,borrower,startKey){
   const first=(agent.n||'').split(' ')[0]||'there';
   const spoke=startKey&&startKey!=='new';
-  const body=`Hi ${first},\n\nThank you so much for sending ${borrower} my way! ${spoke?'We’ve already connected, and I’ll keep you posted every step of the way.':'I’m reaching out to them now and will keep you posted every step of the way.'}\n\nI really appreciate the trust!\n\nJason Robinson\nSr. Loan Officer | Prosperity Home Mortgage\nNMLS 1008330\n(913) 687-7247 | jason.robinson@phmloans.com`;
+  const body=`Hi ${first},\n\nThank you so much for sending ${borrower} my way! ${spoke?'We’ve already connected, and I’ll keep you posted every step of the way.':'I’m reaching out to them now and will keep you posted every step of the way.'}\n\nI really appreciate the trust!`;
   try{
     const mcp=await claude.use('mcp');
     if(!mcp)return {ok:false,msg:'Email isn’t available in this view, so the thank-you wasn’t sent.'};
-    await mcp.callTool('Gmail','send_message',{to:[agent.e],cc:[WORK_EMAIL],subject:`Thanks for the referral, ${first}!`,body});
+    await mcp.callTool('Gmail','send_message',Object.assign({to:[agent.e],cc:[WORK_EMAIL],subject:`Thanks for the referral, ${first}!`},await emailParts(body)));
     return {ok:true};
   }catch(e){
     const c=e&&e.code;
@@ -2142,11 +2142,33 @@ async function sendThanks(agent,borrower,startKey){
 }
 const WORK_EMAIL='jason.robinson@phmloans.com';
 const SIG='\n\nJason Robinson\nSr. Loan Officer | Prosperity Home Mortgage\nNMLS 1008330\n(913) 687-7247 | jason.robinson@phmloans.com';
+// Agent emails go out formatted (Trebuchet MS 12pt) with Jason's PHM signature picture (pipeline/signature.png) attached
+// inline. The plain-text version keeps the typed signature. If the picture can't load, the typed signature is used instead.
+let SIG_B64=null;
+async function sigPicture(){
+  if(SIG_B64!==null)return SIG_B64;
+  try{const r=await fetch('signature.png');if(!r.ok)throw new Error('no picture');const b=await r.blob();
+    SIG_B64=await new Promise((res,rej)=>{const fr=new FileReader();fr.onload=()=>res(String(fr.result).split(',')[1]||'');fr.onerror=rej;fr.readAsDataURL(b);});}
+  catch(e){console.warn('signature picture',e);SIG_B64='';}
+  return SIG_B64;
+}
+const escHtml=t=>String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+const SIG_ALT='Jason Robinson | Sr. Loan Officer | Prosperity Home Mortgage | NMLS 1008330 | (913) 687-7247 | jason.robinson@phmloans.com';
+// text: the message without a signature. Returns the send_message arguments (body, htmlBody, attachments).
+async function emailParts(text){
+  const pic=await sigPicture();
+  const paras=String(text).split(/\n{2,}/).map(p=>`<p style="margin:0 0 12px">${escHtml(p).replace(/\n/g,'<br>')}</p>`).join('');
+  const sig=pic?`<a href="https://jasonhomeloan.com/"><img src="cid:att0" width="576" alt="${escHtml(SIG_ALT)}" style="width:576px;max-width:100%;height:auto;border:0;display:block"></a>`
+    :`<p style="margin:0">${escHtml(SIG.trim()).replace(/\n/g,'<br>')}</p>`;
+  const out={body:text+SIG,htmlBody:`<div style="font-family:'Trebuchet MS',sans-serif;font-size:12pt;color:#222222">${paras}${sig}</div>`};
+  if(pic)out.attachments=[{content:pic,filename:'signature.png',mimeType:'image/png',inline:true}];
+  return out;
+}
 async function mailAgent(to,subject,body){
   try{
     const mcp=await claude.use('mcp');
     if(!mcp)return {ok:false,msg:'Email isn’t available in this view, so the agent email wasn’t sent.'};
-    await mcp.callTool('Gmail','send_message',{to:[to],cc:[WORK_EMAIL],subject,body:body+SIG});
+    await mcp.callTool('Gmail','send_message',Object.assign({to:[to],cc:[WORK_EMAIL],subject},await emailParts(body)));
     return {ok:true};
   }catch(e){
     const c=e&&e.code;
