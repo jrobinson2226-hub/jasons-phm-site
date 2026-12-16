@@ -812,7 +812,17 @@ function changeStage(deal,stage){
   if(stage===deal.stage)return;
   const kind=agentUpdateKind(deal.stage,stage,null);
   patchDeal(deal,stagePatch(deal,stage,clone(deal.tasks||[])));toast(`Moved to ${stageName(stage)}`);
-  if(kind&&S.isOwner&&deal.agentEmail)setTimeout(()=>sendAgentUpdate(deal,kind,''),600);
+  // No automatic agent email: the file shows an opt-in "Email the agent?" box instead (nothing sends unless clicked).
+  S.agentAsk=kind&&S.isOwner&&deal.agentEmail?{dealId:deal.id,kind}:null;render();
+}
+function agentAskBox(d){
+  const a=S.agentAsk;if(!a||a.dealId!==d.id)return null;
+  const done=()=>{S.agentAsk=null;render();};
+  return h('section',{class:'sec contractbar'},
+    h('div',{},h('b',{text:`Email ${d.agentName||'the agent'} an update?`}),h('div',{class:'note',text:`Moved to ${stageName(d.stage)}. Nothing goes to the agent unless you send it. Your notes are not included.`})),
+    h('div',{style:'display:flex;gap:8px;flex-wrap:wrap'},
+      h('button',{class:'btn',type:'button',onclick:done,text:'No email'}),
+      h('button',{class:'btn primary',type:'button',onclick:()=>{const k=a.kind;done();sendAgentUpdate(d,k,'');},text:`Send update (${agentUpdateLabel(a.kind)})`})));
 }
 
 /* ---------- dispositions (log a follow-up) ---------- */
@@ -835,21 +845,33 @@ const DISPOS=[
   // Quiet dispositions: act like nothing happened. No contact logged (safety net and cadence don't reset),
   // no stage move, no "Last:" change, no agent email.
   {k:'note',l:'Add note',next:'none',quiet:true},
+  {k:'push',l:'Push follow-up to…',next:'none',quiet:true,push:true},
   {k:'skip',l:'Skip',next:'none',quiet:true,skip:true},
 ];
 const CANCEL_REASONS=['Rate','Program','Inspection','Appraisal','Credit'];
 const DEAD_REASONS=['Went with another lender','Didn’t qualify','Decided not to buy','Stopped responding','Other'];
 const reasonsFor=dp=>dp.k==='dead'?DEAD_REASONS:CANCEL_REASONS;
-const disposFor=(d,item)=>DISPOS.filter(x=>(!x.only||x.only.includes(d.stage))&&(!x.not||!x.not.includes(d.stage))&&(!x.skip||(item&&(item.type==='task'||isNoContact(item)))));
+const disposFor=(d,item)=>DISPOS.filter(x=>(!x.only||x.only.includes(d.stage))&&(!x.not||!x.not.includes(d.stage))&&(!x.skip||(item&&(item.type==='task'||isNoContact(item))))&&(!x.push||(item&&item.type==='task')));
 // No-contact reminders (Real Deal 5-day check-in and the nothing-scheduled safety net) can be skipped
 const isNoContact=it=>it&&it.type==='stale'&&['rdquiet','stale','stale2'].includes(it.id);;
 function dispoStage(d,dp){if(!dp||!dp.stage)return null;if(dp.stageIf&&!dp.stageIf.includes(d.stage))return null;return dp.stage===d.stage?null:dp.stage;}
 // Skip pushes the follow-up to the next business morning (9 AM). Later cadence steps in the same stage
 // move by the same amount so the steps stay in order.
 function skipTo(){return nextOpen(1);}
-function saveQuiet(d,item,dp,note){
+function saveQuiet(d,item,dp,note,pushDue){
   const now=nowIso();const patch={};const notes=clone(d.notes||[]);
-  if(dp.skip&&item&&item.type==='task'){
+  if(dp.push&&item&&item.type==='task'&&pushDue){
+    // Push: same as Skip, but to the date and time you pick. No contact logged, no stage move, no agent email.
+    const tasks=clone(d.tasks||[]);const cur=tasks.find(t=>t.id===item.id);
+    if(cur){
+      const oldDue=new Date(cur.due||now).getTime();const delta=new Date(pushDue).getTime()-oldDue;
+      cur.due=pushDue;
+      if(cur.kind!=='manual'&&delta>0)for(const t of tasks)if(t!==cur&&!t.done&&t.kind!=='manual'&&(t.stage||d.stage)===(cur.stage||d.stage)&&t.due&&new Date(t.due).getTime()>oldDue)
+        t.due=quietShift(new Date(new Date(t.due).getTime()+delta)).toISOString();
+      patch.tasks=tasks;
+      notes.push({at:now,by:S.me,internal:1,text:`Pushed: ${cur.title} to ${fmtDue(cur.due)}`+(note?' - '+note:'')});
+    }
+  }else if(dp.skip&&item&&item.type==='task'){
     const tasks=clone(d.tasks||[]);const cur=tasks.find(t=>t.id===item.id);
     if(cur){
       const oldDue=new Date(cur.due||now).getTime();const nd=skipTo();const delta=nd.getTime()-oldDue;
@@ -869,17 +891,18 @@ function saveQuiet(d,item,dp,note){
   patch.notes=notes.slice(-200);
   patchDeal(d,patch);
   S.log=null;S.open=null;S.armDelete=null;render();
-  toast(dp.skip?'Skipped to '+fmtDue(skipTo().toISOString()):'Note added');
+  toast(dp.push&&pushDue?'Pushed to '+fmtDue(pushDue):dp.skip?'Skipped to '+fmtDue(skipTo().toISOString()):'Note added');
 }
 const FT_DEST={preapproval:'Back to PreApproved (still shopping)',nurture:'Nurture (not looking right now)'};
-function saveLog(d,item,dp,note,nextTitle,nextDue,notifyAgent,reason,nextOwner,replaceIds){
-  if(dp.quiet)return saveQuiet(d,item,dp,note);
+function saveLog(d,item,dp,note,nextTitle,nextDue,notifyAgent,reason,nextOwner,replaceIds,includeNote,pushDue){
+  if(dp.quiet)return saveQuiet(d,item,dp,note,pushDue);
   const {patch,st}=logPatch(d,item,dp,note,nextTitle,nextDue,reason,nextOwner,replaceIds);
   patchDeal(d,patch);
   S.log=null;S.open=null;S.armDelete=null;render();
   toast(st?`Logged. Moved to ${stageName(st)}`:'Logged');
   const kind=agentUpdateKind(d.stage,st||d.stage,dp.k);
-  if(notifyAgent&&kind)setTimeout(()=>sendAgentUpdate(d,kind,note),600);
+  // Notes are for the team: they go into the agent email only when "Include my note" is checked.
+  if(notifyAgent&&kind)setTimeout(()=>sendAgentUpdate(d,kind,includeNote?note:''),600);
 }
 // Builds the change a disposition makes (no saving). The "What happens next" preview runs this too,
 // so the preview always matches what Save does.
@@ -1603,8 +1626,12 @@ function logCard(d){
   const pills=h('div',{class:'pills',role:'radiogroup','aria-label':'Disposition'},disposFor(d,item).map(x=>h('button',{type:'button',role:'radio','aria-checked':String(x.k===dk),class:'pill'+(x.k===dk?' on':'')+(x.k==='dead'||x.k==='canceled'?' bad':'')+(x.good?' good':''),onclick:()=>pick(x.k),text:x.l})));
   const kp=`${d.id}-${dk||'none'}`;
   const note=h('textarea',{id:'lg-note-'+d.id,'data-keep':'lg-note-'+d.id,placeholder:'What happened? (they said, next steps)','aria-label':'Notes'});
-  let nextBlock=null,titleIn=null,dueIn=null,reasonIn=null,ownerIn=null,pvSim=null,pvKey='';
-  if(dp&&dp.quiet){
+  let nextBlock=null,titleIn=null,dueIn=null,reasonIn=null,ownerIn=null,pvSim=null,pvKey='',pushIn=null;
+  if(dp&&dp.push){
+    pushIn=h('input',{id:'lg-push-'+d.id,'data-keep':'lg-push-'+d.id,type:'datetime-local',value:toLocalInput(nextOpen(2).toISOString()),'aria-label':'Push to'});
+    nextBlock=h('div',{class:'nextblock'},h('div',{class:'nextrow'},h('label',{},'Push to',pushIn)),
+      h('div',{class:'outcome',text:'Moves this follow-up to the date and time you pick. Saves your note to the file. Doesn’t count as a contact, the stage doesn’t change, and no email goes out to the agent.'}));
+  }else if(dp&&dp.quiet){
     nextBlock=h('div',{class:'nextblock'},h('div',{class:'outcome',text:dp.skip
       ?(isNoContact(item)?`Hides this reminder${item.sharedWith||item.shared?' (for you and Suzanne)':''} until ${fmtDue(skipTo().toISOString())}. Doesn’t count as a contact, and no email goes out to the agent.`:`Pushes this follow-up to ${fmtDue(skipTo().toISOString())}. Doesn’t count as a contact, and no email goes out.`)
       :'Saves the note to the file. The follow-up stays open, it doesn’t count as a contact, and no email goes out.'}));
@@ -1648,7 +1675,16 @@ function logCard(d){
     upd();setTimeout(upd,0);
     lines.push(pv);
     const kind=agentUpdateKind(d.stage,st||d.stage,dp.k);
-    if(kind&&S.isOwner&&d.agentEmail)lines.push(h('label',{class:'check'},h('input',{type:'checkbox',id:'lg-agent-'+d.id,'data-keep':'lg-agent-'+d.id+'-'+dk,checked:true}),`Email ${d.agentName||'the agent'} an update (${agentUpdateLabel(kind)})`));
+    if(kind&&S.isOwner&&d.agentEmail){
+      // Opt-in only: both boxes start unchecked, so nothing goes to the agent unless you tick it.
+      const ab=h('input',{type:'checkbox',id:'lg-agent-'+d.id,'data-keep':'lg-agent-'+d.id+'-'+dk,checked:false});
+      const nbx=h('input',{type:'checkbox',id:'lg-agent-note-'+d.id,'data-keep':'lg-agent-note-'+d.id+'-'+dk,checked:false});
+      const nl=h('label',{class:'check',style:'margin-left:28px'},nbx,'Include my note in the email');
+      const sync=()=>{nbx.disabled=!ab.checked;if(!ab.checked)nbx.checked=false;nl.style.opacity=ab.checked?'1':'.5';};
+      ab.addEventListener('change',sync);setTimeout(sync,0);
+      lines.push(h('label',{class:'check'},ab,`Email ${d.agentName||'the agent'} an update (${agentUpdateLabel(kind)})`),nl,
+        h('div',{class:'note',text:'Unchecked = no email to the agent. Your note stays on the file unless you include it.'}));
+    }
     else if(kind&&S.isOwner&&d.agentName&&!d.agentEmail)lines.push(h('div',{class:'note',text:`No email on file for ${d.agentName}, so no update email. Add one under Borrower below.`}));
     nextBlock=h('div',{class:'nextblock'},lines);
   }
@@ -1661,9 +1697,12 @@ function logCard(d){
     if(t&&!dv){err.textContent='Add a date and time for the next follow-up.';return;}
     if(dp.dest&&!(reasonIn&&reasonIn.value)){err.textContent='Pick where the file goes.';return;}
     if(dp.reason&&!(reasonIn&&reasonIn.value)){err.textContent=dp.k==='dead'?'Pick why it’s not moving forward.':'Pick why the file canceled.';return;}
-    const nb=document.getElementById('lg-agent-'+d.id);
+    const nb=document.getElementById('lg-agent-'+d.id);const inb=document.getElementById('lg-agent-note-'+d.id);
+    let pushDue=null;
+    if(dp.push){const pv=pushIn?pushIn.value:'';if(!pv){err.textContent='Pick the date and time to push this follow-up to.';return;}
+      const pd=new Date(pv);if(isNaN(pd)||pd.getTime()<=Date.now()){err.textContent='Pick a date and time in the future.';return;}pushDue=pd.toISOString();}
     let rids=[];if(pvSim){try{const {sim,typedId}=pvSim();rids=replaceIdsFor(sim,typedId,pvKey,true);}catch(e){console.warn('preview',e);}}
-    saveLog(d,item,dp,note.value.trim(),t,dv?new Date(dv).toISOString():null,!!(nb&&nb.checked),reasonIn?reasonIn.value:'',ownerIn?ownerIn.value:'',rids);
+    saveLog(d,item,dp,note.value.trim(),t,dv?new Date(dv).toISOString():null,!!(nb&&nb.checked),reasonIn?reasonIn.value:'',ownerIn?ownerIn.value:'',rids,!!(nb&&nb.checked&&inb&&inb.checked),pushDue);
   },text:dp?'Save':'Pick a disposition'});
   return h('section',{class:'sec log'},head,
     d.lastDisposition?h('div',{class:'note',text:`Last: ${d.lastDisposition}`+(d.lastTouchAt?' · '+new Date(d.lastTouchAt).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'')}):null,
@@ -1675,7 +1714,7 @@ function openLog(it){S.open=it.deal.id;S.log={dealId:it.deal.id,type:it.type,id:
 function drawerView(){
   const d=findDeal(S.open);
   if(!d){S.open=null;return h('div');}
-  const close=()=>{S.open=null;S.armDelete=null;S.log=null;render();};
+  const close=()=>{S.open=null;S.armDelete=null;S.log=null;S.agentAsk=null;render();};
   const field=(label,key,type='text',extra={})=>h('label',{class:extra.full?'full':null},label,
     h('input',{type,id:'f-'+key,value:d[key]||'',onchange:e=>patchDeal(d,{[key]:type==='tel'?fmtPhone(e.target.value):e.target.value.trim()}),...(extra.attrs||{})}));
 
@@ -1787,7 +1826,7 @@ function drawerView(){
         (d.stage==='prequal'||d.stage==='preapproval')?h('section',{class:'sec contractbar'},
           h('div',{},h('b',{text:'Contract came in?'}),h('div',{class:'note',text:'Enter the contract details and this file moves to Real Deal.'})),
           h('button',{class:'btn primary',type:'button',onclick:()=>{S.contractId=d.id;S.modal='contract';render();},text:'Enter contract details'})):null,
-        (d.stage!=='closed'&&d.stage!=='dead')||(d.stage==='closed'&&openItemsFor(d).length)?logCard(d):null,contact,loan,ms,fu,ns,foot)));
+        agentAskBox(d),(d.stage!=='closed'&&d.stage!=='dead')||(d.stage==='closed'&&openItemsFor(d).length)?logCard(d):null,contact,loan,ms,fu,ns,foot)));
 }
 async function copy(text){try{await navigator.clipboard.writeText(text);toast('Copied '+text);}catch(e){toast(text);}}
 
@@ -1968,7 +2007,7 @@ function contractView(){
     h('div',{class:'mgroup',text:'Already done? Check it off'}),
     h('div',{class:'walkms'},CONTRACT_CHECKS.map(([mk,l])=>h('label',{class:'check'},h('input',{type:'checkbox',id:k(mk),'data-keep':k(mk)}),l))),
     h('label',{class:'full',style:'display:grid;gap:3px;font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.3px'},'Notes (optional)',h('textarea',{id:k('note'),'data-keep':k('note')})),
-    emailAgent?h('label',{class:'check'},h('input',{type:'checkbox',id:k('agent'),'data-keep':k('agent'),checked:true}),`Email ${d.agentName||'the agent'} an update (under contract)`):null,
+    emailAgent?h('label',{class:'check'},h('input',{type:'checkbox',id:k('agent'),'data-keep':k('agent'),checked:false}),`Email ${d.agentName||'the agent'} an update (under contract)`):null,
     err,
     h('div',{class:'foot'},h('button',{class:'btn',type:'button',onclick:close,text:'Cancel'}),
       h('button',{class:'btn primary',type:'submit',text:'Save & move to Real Deal'})));
