@@ -815,6 +815,36 @@ function changeStage(deal,stage){
   // No automatic agent email: the file shows an opt-in "Email the agent?" box instead (nothing sends unless clicked).
   S.agentAsk=kind&&S.isOwner&&deal.agentEmail?{dealId:deal.id,kind}:null;render();
 }
+// Opt-in agent email shown when logging any follow-up or status item. Everything starts unchecked.
+function agentBlock(d,dk,kind){
+  if(!S.isOwner)return null;
+  if(!d.agentEmail)return d.agentName?h('div',{class:'note',text:`No email on file for ${d.agentName}, so no agent email. Add one under Borrower below.`}):null;
+  const key=d.id+'-'+(dk||'ms');const who=d.agentName||'the agent';const af=(d.agentName||'').split(' ')[0]||'there';
+  const ab=h('input',{type:'checkbox',id:'lg-agent-'+d.id,'data-keep':'lg-agent-'+key,checked:false});
+  if(kind){
+    const nbx=h('input',{type:'checkbox',id:'lg-agent-note-'+d.id,'data-keep':'lg-agent-note-'+key,checked:false});
+    const nl=h('label',{class:'check',style:'margin-left:28px'},nbx,'Include my note in the email');
+    const sync=()=>{nbx.disabled=!ab.checked;if(!ab.checked)nbx.checked=false;nl.style.opacity=ab.checked?'1':'.5';};
+    ab.addEventListener('change',sync);setTimeout(sync,0);
+    return h('div',{class:'nextblock'},h('label',{class:'check'},ab,`Email ${who} an update (${agentUpdateLabel(kind)})`),nl,
+      h('div',{class:'note',text:'Unchecked = no email to the agent. Your note stays on the file unless you include it.'}));
+  }
+  const msg=h('textarea',{id:'lg-agent-msg-'+d.id,'data-keep':'lg-agent-msg-'+key,placeholder:`Message to ${who}`,'aria-label':'Message to '+who});
+  const box=h('div',{style:'margin-left:28px;display:none'},
+    h('div',{class:'note',text:`Sends “Update on ${d.name}”: Hi ${af}, quick update on ${d.name}: then your message and your signature. Your note above is not included.`}),msg);
+  const sync=()=>{box.style.display=ab.checked?'':'none';};
+  ab.addEventListener('change',sync);setTimeout(sync,0);
+  return h('div',{class:'nextblock'},h('label',{class:'check'},ab,`Email ${who} an update`),box,
+    h('div',{class:'note',text:'Unchecked = no email to the agent.'}));
+}
+// Reads the agent block: null = no email, false = something missing (error shown), else what to send
+function agentChoice(d,kind,err){
+  const ab=document.getElementById('lg-agent-'+d.id);if(!ab||!ab.checked)return null;
+  if(kind){const inb=document.getElementById('lg-agent-note-'+d.id);return {kind,inc:!!(inb&&inb.checked)};}
+  const el=document.getElementById('lg-agent-msg-'+d.id);const m=el?el.value.trim():'';
+  if(!m){err.textContent=`Type the message to ${d.agentName||'the agent'}, or uncheck the email box.`;return false;}
+  return {kind:'custom',msg:m};
+}
 function agentAskBox(d){
   const a=S.agentAsk;if(!a||a.dealId!==d.id)return null;
   const done=()=>{S.agentAsk=null;render();};
@@ -894,15 +924,16 @@ function saveQuiet(d,item,dp,note,pushDue){
   toast(dp.push&&pushDue?'Pushed to '+fmtDue(pushDue):dp.skip?'Skipped to '+fmtDue(skipTo().toISOString()):'Note added');
 }
 const FT_DEST={preapproval:'Back to PreApproved (still shopping)',nurture:'Nurture (not looking right now)'};
-function saveLog(d,item,dp,note,nextTitle,nextDue,notifyAgent,reason,nextOwner,replaceIds,includeNote,pushDue){
-  if(dp.quiet)return saveQuiet(d,item,dp,note,pushDue);
+function saveLog(d,item,dp,note,nextTitle,nextDue,agent,reason,nextOwner,replaceIds,pushDue){
+  // agent: null (no email) | {kind,inc} built-in update, note only if inc | {kind:'custom',msg} your own message
+  const fire=()=>{if(agent&&agent.kind)setTimeout(()=>sendAgentUpdate(d,agent.kind,agent.kind==='custom'?agent.msg:(agent.inc?note:'')),600);};
+  if(dp.quiet){saveQuiet(d,item,dp,note,pushDue);fire();return;}
   const {patch,st}=logPatch(d,item,dp,note,nextTitle,nextDue,reason,nextOwner,replaceIds);
   patchDeal(d,patch);
   S.log=null;S.open=null;S.armDelete=null;render();
   toast(st?`Logged. Moved to ${stageName(st)}`:'Logged');
-  const kind=agentUpdateKind(d.stage,st||d.stage,dp.k);
   // Notes are for the team: they go into the agent email only when "Include my note" is checked.
-  if(notifyAgent&&kind)setTimeout(()=>sendAgentUpdate(d,kind,includeNote?note:''),600);
+  fire();
 }
 // Builds the change a disposition makes (no saving). The "What happens next" preview runs this too,
 // so the preview always matches what Save does.
@@ -1557,18 +1588,22 @@ function logCard(d){
     const lockStep=(item.id==='review'||item.id==='lock')&&!((d.milestones||{}).lock||{}).done;
     const lockBox=lockStep?h('input',{type:'checkbox',id:'lg-lock-'+mk,'data-keep':'lg-lock-'+mk}):null;
     if(lockStep&&!mT.value)mT.value='Call borrower to lock rate';
-    const notYet=item.id==='discRec'?h('button',{class:'btn',type:'button',onclick:()=>{
+    const msAgent=agentBlock(d,null,null);
+    // Runs a status-item button; sends the agent email only if the button's own save went through (no error shown)
+    const withAgent=fn=>()=>{mErr.textContent='';const a=agentChoice(d,null,mErr);if(a===false)return;fn();
+      if(a&&!mErr.textContent)setTimeout(()=>sendAgentUpdate(d,'custom',a.msg),600);};
+    const notYet=item.id==='discRec'?h('button',{class:'btn',type:'button',onclick:withAgent(()=>{
       const now=nowIso();const due=nextOpen(2).toISOString();const n=mNote.value.trim();
       const notes=clone(d.notes||[]);notes.push({at:now,by:S.me,internal:1,text:'Disclosures not received yet. Checking again '+fmtDue(due)+(n?' - '+n:'')});
-      patchDeal(d,{milestones:{discRec:Object.assign({},(d.milestones||{}).discRec||{},{due})},notes:notes.slice(-200)});S.log=null;S.open=null;render();toast('Checking again '+fmtDue(due));},text:'Not yet: check in 2 days'}):null;
+      patchDeal(d,{milestones:{discRec:Object.assign({},(d.milestones||{}).discRec||{},{due})},notes:notes.slice(-200)});S.log=null;S.open=null;render();toast('Checking again '+fmtDue(due));}),text:'Not yet: check in 2 days'}):null;
     // Skip: daily status items (Title received, HOI received, Clear to close...) push to the next business morning.
     // Not done, no contact logged, no email.
     const msDef=MILESTONES.find(m=>m.k===item.id);
-    const skipMs=(msDef&&msDef.daily&&!lockStep&&item.id!=='discRec')||lockStep?h('button',{class:'btn',type:'button',onclick:()=>{
+    const skipMs=(msDef&&msDef.daily&&!lockStep&&item.id!=='discRec')||lockStep?h('button',{class:'btn',type:'button',onclick:withAgent(()=>{
       const now=nowIso();const su=skipTo().toISOString();const n=mNote.value.trim();
       const notes=clone(d.notes||[]);notes.push({at:now,by:S.me,internal:1,text:'Skipped: '+item.title+'. Back on the list '+fmtDue(su)+(n?' - '+n:'')});
       patchDeal(d,{milestones:{[item.id]:Object.assign({},(d.milestones||{})[item.id]||{},{skipUntil:su},item.id==='review'&&!((d.milestones||{}).review||{}).pushedAt?{pushedAt:now}:{})},notes:notes.slice(-200)});
-      S.log=null;S.open=null;render();toast('Skipped to '+fmtDue(su));},text:'Skip to tomorrow'}):null;
+      S.log=null;S.open=null;render();toast('Skipped to '+fmtDue(su));}),text:'Skip to tomorrow'}):null;
     // Push to date: keeps the status item open (not done) and off the list until 9 AM on the picked day.
     // No contact logged, no email. Example: appraisal on new construction ordered closer to completion.
     let pushBlock=null;
@@ -1577,14 +1612,14 @@ function logCard(d){
       const curSu=((d.milestones||{})[item.id]||{}).skipUntil;
       pushBlock=h('div',{class:'nextblock'},h('div',{class:'nextrow'},
         h('label',{},'Push to date',pD),
-        h('label',{},'\u00a0',h('button',{class:'btn',type:'button',onclick:()=>{
+        h('label',{},'\u00a0',h('button',{class:'btn',type:'button',onclick:withAgent(()=>{
           if(!pD.value){mErr.textContent='Pick the date to push this status item to.';return;}
           const su=atNine(parseDay(pD.value),0);
           if(su.getTime()<=Date.now()){mErr.textContent='Pick a date after today.';return;}
           const now=nowIso();const n=mNote.value.trim();
           const notes=clone(d.notes||[]);notes.push({at:now,by:S.me,internal:1,text:'Pushed: '+item.title+' to '+fmtDue(su.toISOString())+(n?' - '+n:'')});
           patchDeal(d,{milestones:{[item.id]:Object.assign({},(d.milestones||{})[item.id]||{},{skipUntil:su.toISOString()},item.id==='review'&&!((d.milestones||{}).review||{}).pushedAt?{pushedAt:now}:{})},notes:notes.slice(-200)});
-          S.log=null;S.open=null;render();toast('Pushed to '+fmtDue(su.toISOString()));},text:'Push'}))),
+          S.log=null;S.open=null;render();toast('Pushed to '+fmtDue(su.toISOString()));}),text:'Push'}))),
         h('div',{class:'note',text:curSu&&new Date(curSu)>new Date()?'Currently pushed to '+fmtDue(curSu)+'.':'Stays open (not checked off) and comes back on the list that morning. No email goes out.'}));
     }
     // The file once this item is checked off (and any follow-up typed below is added)
@@ -1609,9 +1644,9 @@ function logCard(d){
     return h('section',{class:'sec log'},head,mNote,pushBlock,
       lockStep?h('label',{class:'check',style:'margin:6px 0'},lockBox,'Rate locked'):null,
       lockStep?h('div',{class:'note',text:'Not locked yet? Set the date and time to call and lock below.'}):null,
-      h('div',{class:'nextblock'},h('div',{class:'nextrow'+(mO?' three':'')},h('label',{},'Next follow-up',mT),h('label',{},'When',mD),mO?h('label',{},'Assigned to',mO):null),msPv),mErr,
+      h('div',{class:'nextblock'},h('div',{class:'nextrow'+(mO?' three':'')},h('label',{},'Next follow-up',mT),h('label',{},'When',mD),mO?h('label',{},'Assigned to',mO):null),msPv),msAgent,mErr,
       h('div',{class:'logrow'},h('span',{class:'note',text:'Status items also check off from the list below.'}),cancelBtn,
-        notYet,skipMs,h('button',{class:'btn primary',type:'button',onclick:()=>{
+        notYet,skipMs,h('button',{class:'btn primary',type:'button',onclick:withAgent(()=>{
           const t=mT.value.trim(),dv=mD.value;const locked=lockStep&&lockBox.checked;
           if(lockStep&&!locked&&!dv){mErr.textContent='The rate isn’t locked yet. Check Rate locked, or add the date and time to call and lock.';return;}
           if(t&&!dv&&!(lockStep&&locked)){mErr.textContent='Add a date and time for the next follow-up.';return;}
@@ -1620,7 +1655,7 @@ function logCard(d){
           const {patch,replaced}=msPatch(rids);
           const n=mNote.value.trim();const notes=clone(d.notes||[]);notes.push({at:now,by:S.me,internal:1,text:'Done: '+item.title+(n?' - '+n:'')});
           if(replaced.length)notes.push({at:now,by:S.me,internal:1,text:'Replaced (same-day duplicate): '+replaced.join(', ')});patch.notes=notes.slice(-200);
-          patchDeal(d,patch);S.log=null;S.open=null;render();toast(lockStep&&!locked?'Call to lock scheduled':'Marked done');},text:lockStep?'Save':'Mark done'})));
+          patchDeal(d,patch);S.log=null;S.open=null;render();toast(lockStep&&!locked?'Call to lock scheduled':'Marked done');}),text:lockStep?'Save':'Mark done'})));
   }
 
   const pills=h('div',{class:'pills',role:'radiogroup','aria-label':'Disposition'},disposFor(d,item).map(x=>h('button',{type:'button',role:'radio','aria-checked':String(x.k===dk),class:'pill'+(x.k===dk?' on':'')+(x.k==='dead'||x.k==='canceled'?' bad':'')+(x.good?' good':''),onclick:()=>pick(x.k),text:x.l})));
@@ -1674,20 +1709,10 @@ function logCard(d){
     if(ownerIn)ownerIn.addEventListener('change',upd);if(reasonIn)reasonIn.addEventListener('change',upd);
     upd();setTimeout(upd,0);
     lines.push(pv);
-    const kind=agentUpdateKind(d.stage,st||d.stage,dp.k);
-    if(kind&&S.isOwner&&d.agentEmail){
-      // Opt-in only: both boxes start unchecked, so nothing goes to the agent unless you tick it.
-      const ab=h('input',{type:'checkbox',id:'lg-agent-'+d.id,'data-keep':'lg-agent-'+d.id+'-'+dk,checked:false});
-      const nbx=h('input',{type:'checkbox',id:'lg-agent-note-'+d.id,'data-keep':'lg-agent-note-'+d.id+'-'+dk,checked:false});
-      const nl=h('label',{class:'check',style:'margin-left:28px'},nbx,'Include my note in the email');
-      const sync=()=>{nbx.disabled=!ab.checked;if(!ab.checked)nbx.checked=false;nl.style.opacity=ab.checked?'1':'.5';};
-      ab.addEventListener('change',sync);setTimeout(sync,0);
-      lines.push(h('label',{class:'check'},ab,`Email ${d.agentName||'the agent'} an update (${agentUpdateLabel(kind)})`),nl,
-        h('div',{class:'note',text:'Unchecked = no email to the agent. Your note stays on the file unless you include it.'}));
-    }
-    else if(kind&&S.isOwner&&d.agentName&&!d.agentEmail)lines.push(h('div',{class:'note',text:`No email on file for ${d.agentName}, so no update email. Add one under Borrower below.`}));
     nextBlock=h('div',{class:'nextblock'},lines);
   }
+  const aKind=dp?agentUpdateKind(d.stage,dispoStage(d,dp)||d.stage,dp.k):null;
+  const agentEl=dp?agentBlock(d,dk,aKind):null;
   const err=h('div',{class:'err','aria-live':'polite'});
   const save=h('button',{class:'btn primary',type:'button',disabled:!dp,onclick:()=>{
     if(!dp)return;
@@ -1697,16 +1722,16 @@ function logCard(d){
     if(t&&!dv){err.textContent='Add a date and time for the next follow-up.';return;}
     if(dp.dest&&!(reasonIn&&reasonIn.value)){err.textContent='Pick where the file goes.';return;}
     if(dp.reason&&!(reasonIn&&reasonIn.value)){err.textContent=dp.k==='dead'?'Pick why it’s not moving forward.':'Pick why the file canceled.';return;}
-    const nb=document.getElementById('lg-agent-'+d.id);const inb=document.getElementById('lg-agent-note-'+d.id);
+    const agent=agentChoice(d,aKind,err);if(agent===false)return;
     let pushDue=null;
     if(dp.push){const pv=pushIn?pushIn.value:'';if(!pv){err.textContent='Pick the date and time to push this follow-up to.';return;}
       const pd=new Date(pv);if(isNaN(pd)||pd.getTime()<=Date.now()){err.textContent='Pick a date and time in the future.';return;}pushDue=pd.toISOString();}
     let rids=[];if(pvSim){try{const {sim,typedId}=pvSim();rids=replaceIdsFor(sim,typedId,pvKey,true);}catch(e){console.warn('preview',e);}}
-    saveLog(d,item,dp,note.value.trim(),t,dv?new Date(dv).toISOString():null,!!(nb&&nb.checked),reasonIn?reasonIn.value:'',ownerIn?ownerIn.value:'',rids,!!(nb&&nb.checked&&inb&&inb.checked),pushDue);
+    saveLog(d,item,dp,note.value.trim(),t,dv?new Date(dv).toISOString():null,agent,reasonIn?reasonIn.value:'',ownerIn?ownerIn.value:'',rids,pushDue);
   },text:dp?'Save':'Pick a disposition'});
   return h('section',{class:'sec log'},head,
     d.lastDisposition?h('div',{class:'note',text:`Last: ${d.lastDisposition}`+(d.lastTouchAt?' · '+new Date(d.lastTouchAt).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'')}):null,
-    pills,note,nextBlock,err,h('div',{class:'logrow'},save));
+    pills,note,nextBlock,agentEl,err,h('div',{class:'logrow'},save));
 }
 function openLog(it){S.open=it.deal.id;S.log={dealId:it.deal.id,type:it.type,id:it.id,dispo:null};render();}
 
@@ -2140,7 +2165,7 @@ function agentUpdateKind(fromStage,toStage,dispoKey){
   if(toStage==='realdeal'&&fromStage!=='realdeal')return 'contract';
   return null;
 }
-function agentUpdateLabel(kind){return {canceled:'file canceled',bad:'bad number',dead:'not moving forward',nurture:'moved to nurture',contract:'under contract',closed:'closed'}[kind];}
+function agentUpdateLabel(kind){return {custom:'update',canceled:'file canceled',bad:'bad number',dead:'not moving forward',nurture:'moved to nurture',contract:'under contract',closed:'closed'}[kind];}
 async function sendAgentUpdate(d,kind,note){
   if(!S.isOwner||!d.agentEmail||!kind)return null;
   const af=(d.agentName||'').split(' ')[0]||'there';const bf=(d.name||'your client').split(/\s|&/)[0];
@@ -2153,11 +2178,12 @@ async function sendAgentUpdate(d,kind,note){
     contract:[`Great news on ${d.name}!`,`Hi ${af},\n\nGreat news! ${d.name} is under contract, and we’re moving full speed toward closing. I’ll keep you posted every step of the way.${extra}\n\nThanks for the partnership!`],
     closed:[`${d.name} closed!`,`Hi ${af},\n\n${d.name} has closed! Thank you so much for trusting me with ${bf}. It was a pleasure working with you.${extra}\n\nLooking forward to the next one!`],
   };
+  msgs.custom=[`Update on ${d.name}`,`Hi ${af},\n\nQuick update on ${d.name}: ${note}\n\nThanks!`];
   const [subject,body]=msgs[kind];
   const r=await mailAgent(d.agentEmail,subject,body);
   await (S.queues[d.id]||Promise.resolve());await new Promise(res=>setTimeout(res,300));
   const cur=findDeal(d.id)||d;
-  const n=clone(cur.notes||[]);n.push({at:nowIso(),by:S.me,text:r.ok?`Emailed ${d.agentName||'agent'} (${agentUpdateLabel(kind)})`:`Agent email NOT sent: ${r.msg}`});
+  const n=clone(cur.notes||[]);n.push({at:nowIso(),by:S.me,text:r.ok?`Emailed ${d.agentName||'agent'} (${agentUpdateLabel(kind)})`+(kind==='custom'?`: "${note}"`:''):`Agent email NOT sent: ${r.msg}`});
   patchDeal(cur,{notes:n.slice(-200)});
   toast(r.ok?`Emailed ${d.agentName||'the agent'}`:r.msg);
   return r;
