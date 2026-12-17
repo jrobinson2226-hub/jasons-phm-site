@@ -523,6 +523,14 @@ function callOrText(p){
 }
 function telLink(p,cls){const href=telHref(p);if(!href)return h('span',{text:p||''});return h('a',{class:'tel'+(cls?' '+cls:''),href,title:'Call or text '+fmtPhone(p),onclick:e=>{e.stopPropagation();if(isPhone()){e.preventDefault();callOrText(p);}},text:fmtPhone(p)});}
 function fmtPhone(p){const d=String(p||'').replace(/\D/g,'').replace(/^1(?=\d{10}$)/,'');return d.length===10?`(${d.slice(0,3)}) ${d.slice(3,6)}-${d.slice(6)}`:(p||'');}
+/* rate-watcher fields: note rate, term, buydown, P&I (estimates only; never shown to borrowers) */
+const TERMS=['','30','25','20','15'];const BUYDOWNS=['','None','2-1','1-0','Permanent'];
+const OCCUPANCY=['','Primary','Second home','Investment'];
+function normRate(v){const n=parseFloat(String(v||'').replace(/[^0-9.]/g,''));return isFinite(n)&&n>0&&n<20?String(+n.toFixed(3)):'';}
+function piPmt(amt,rate,yrs){const P=Number(amt),r=Number(rate)/1200,n=Number(yrs)*12;if(!(P>0&&r>0&&n>0))return 0;return P*r/(1-Math.pow(1+r,-n));}
+function startRateOf(d){const n=Number(d.noteRate);if(!n)return 0;
+  return d.buydown==='2-1'?Math.max(n-2,0):d.buydown==='1-0'?Math.max(n-1,0):0;}
+function calcPI(d){return piPmt(dAmt(d.loanAmt),d.noteRate,d.term);}
 function fmtMoney(v){const n=Number(String(v||'').replace(/[^0-9.]/g,''));return v&&isFinite(n)&&n>0?'$'+Math.round(n).toLocaleString('en-US'):'';}
 function atNine(base,days){const d=new Date(base);d.setDate(d.getDate()+days);d.setHours(9,0,0,0);return d;}
 // Quiet hours: weeknights 8 PM to 9 AM, and the weekend (Friday 8 PM to Monday 9 AM).
@@ -1735,6 +1743,23 @@ function logCard(d){
 }
 function openLog(it){S.open=it.deal.id;S.log={dealId:it.deal.id,type:it.type,id:it.id,dispo:null};render();}
 
+function rateFields(d){
+  const sel=(label,key,opts,names={})=>h('label',{},label,h('select',{id:'f-'+key,onchange:e=>patchDeal(d,{[key]:e.target.value})},
+    [d[key]&&!opts.includes(d[key])?d[key]:null,...opts].filter(o=>o!=null).map(o=>h('option',{value:o,selected:o===(d[key]||''),text:o?(names[o]||o):'Choose…'}))));
+  const amt=dAmt(d.loanAmt),pi=calcPI(d),sr=startRateOf(d);
+  return [
+    h('div',{class:'mgroup full',text:'Rate & terms (for the rate watcher)'}),
+    h('label',{},'Note rate (%)',h('input',{id:'f-noteRate',inputmode:'decimal',value:d.noteRate||'',placeholder:'e.g. 6.375',
+      onchange:e=>{const v=normRate(e.target.value);e.target.value=v;patchDeal(d,{noteRate:v});}})),
+    sel('Term','term',TERMS,{30:'30 years',25:'25 years',20:'20 years',15:'15 years'}),
+    sel('Buydown','buydown',BUYDOWNS,{'2-1':'2-1 (temporary)','1-0':'1-0 (temporary)','Permanent':'Permanent (points)'}),
+    sel('Occupancy','occupancy',OCCUPANCY),
+    (()=>{const t=[];
+      if(pi)t.push(`P&I: ${fmtMoney(pi)}/mo (${fmtMoney(amt)} at ${d.noteRate}% for ${d.term} years).`);
+      if(sr)t.push(`Year 1 rate with the ${d.buydown} buydown: ${sr}%.`);
+      if(!d.noteRate||!d.term||!amt)t.push('Note rate, term and loan amount are needed to estimate savings.');
+      return t.length?h('div',{class:'note full',text:t.join(' ')}):null;})()];
+}
 /* ---------- drawer ---------- */
 function drawerView(){
   const d=findDeal(S.open);
@@ -1779,7 +1804,8 @@ function drawerView(){
         field('Inspection deadline','inspDate','date'),
         d.piw?null:field('Appraisal contingency','apprContDate','date'),
         field('Financing contingency','finContDate','date'),
-        field('Rate lock expires','lockExp','date')]:null));
+        field('Rate lock expires','lockExp','date'),
+        ...rateFields(d)]:null));
   }
 
   // milestones: every stage group reached so far
