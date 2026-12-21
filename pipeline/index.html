@@ -1130,6 +1130,8 @@ function dLost(d){
 // Names are matched ignoring case and extra spaces; files without an agent (most Online leads) are left out.
 // Pull-through, days between steps, and leads by source (this year)
 function funnelSection(deals,ytd){
+  // Past closings loaded in bulk (imported:true) never came through as leads, so they stay out of lead and application stats
+  deals=deals.filter(d=>!d.imported);
   const lead=d=>dTs(d.createdAt)||dTs(d.stageSince);
   const leadsY=deals.filter(d=>{const t=lead(d);return t!=null&&t>=ytd;});
   const appsY=deals.filter(d=>{const t=dAppAt(d);return t!=null&&t>=ytd;});
@@ -1162,7 +1164,7 @@ function agentsSection(deals,ytd){
     for(const d of deals){const k=key(d.agentName);if(!k)continue;const t=fn(d);if(t==null||t<from)continue;
       const e=m.get(k)||{name:d.agentName.trim(),n:0,vol:0};e.n++;if(withVol)e.vol+=dAmt(d.loanAmt);m.set(k,e);}
     return [...m.values()].sort((a,b)=>b.n-a.n||b.vol-a.vol||a.name.localeCompare(b.name)).slice(0,10);};
-  const leads=tally(d=>dTs(d.createdAt)||dTs(d.stageSince)),funded=tally(dFundAt,true);
+  const leads=tally(d=>d.imported?null:(dTs(d.createdAt)||dTs(d.stageSince))),funded=tally(dFundAt,true);
   const table=(title,rows,vol)=>h('div',{style:'min-width:0'},h('h3',{style:'margin:0 0 6px;font-size:14px',text:title}),
     rows.length?h('div',{class:'dscroll'},h('table',{class:'dtable'},
       h('thead',{},h('tr',{},h('th',{style:'width:36px;text-align:left',text:'#'}),h('th',{style:'text-align:left',text:'Agent'}),h('th',{text:vol?'Loans':'Leads'}),vol?h('th',{text:'Volume'}):null)),
