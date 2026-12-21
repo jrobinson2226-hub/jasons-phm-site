@@ -428,7 +428,7 @@ const STAGES=[
 const SIDE=[{k:'nurture',n:'Nurture',hint:'Not now, monthly touch'},{k:'dead',n:'Dead',hint:'No longer pursuing'}];
 const ALLSTAGES=[...STAGES,...SIDE];
 const stageName=k=>(ALLSTAGES.find(s=>s.k===k)||{n:k}).n;
-const SOURCES=['Online','Agent referral / Other'];
+const SOURCES=['Online','Agent referral / Other','Buyer agent'];
 const PROGRAMS=['','Conventional','FHA','VA','USDA','Jumbo','DPA','Other'];
 
 const CADENCE={
@@ -526,6 +526,7 @@ function fmtPhone(p){const d=String(p||'').replace(/\D/g,'').replace(/^1(?=\d{10
 /* rate-watcher fields: note rate, term, buydown, P&I (estimates only; never shown to borrowers) */
 const TERMS=['','30','25','20','15'];const BUYDOWNS=['','None','2-1','1-0','Permanent'];
 const OCCUPANCY=['','Primary','Second home','Investment'];
+function normPct(v){const n=parseFloat(String(v||'').replace(/[^0-9.]/g,''));return isFinite(n)&&n>0&&n<=200?String(+n.toFixed(3)):'';}
 function normRate(v){const n=parseFloat(String(v||'').replace(/[^0-9.]/g,''));return isFinite(n)&&n>0&&n<20?String(+n.toFixed(3)):'';}
 function piPmt(amt,rate,yrs){const P=Number(amt),r=Number(rate)/1200,n=Number(yrs)*12;if(!(P>0&&r>0&&n>0))return 0;return P*r/(1-Math.pow(1+r,-n));}
 function startRateOf(d){const n=Number(d.noteRate);if(!n)return 0;
@@ -1754,6 +1755,8 @@ function rateFields(d){
     sel('Term','term',TERMS,{30:'30 years',25:'25 years',20:'20 years',15:'15 years'}),
     sel('Buydown','buydown',BUYDOWNS,{'2-1':'2-1 (temporary)','1-0':'1-0 (temporary)','Permanent':'Permanent (points)'}),
     sel('Occupancy','occupancy',OCCUPANCY),
+    h('label',{},'CLTV (%)',h('input',{id:'f-cltv',inputmode:'decimal',value:d.cltv||'',placeholder:'e.g. 80',
+      onchange:e=>{const v=normPct(e.target.value);e.target.value=v;patchDeal(d,{cltv:v});}})),
     (()=>{const t=[];
       if(pi)t.push(`P&I: ${fmtMoney(pi)}/mo (${fmtMoney(amt)} at ${d.noteRate}% for ${d.term} years).`);
       if(sr)t.push(`Year 1 rate with the ${d.buydown} buydown: ${sr}%.`);
@@ -1785,7 +1788,13 @@ function drawerView(){
         return agentSuggestBox('Referring agent',ai,a=>{ai.dataset.picked='1';patchDeal(d,{agentName:a.n,agentEmail:a.e||d.agentEmail||'',agentPhone:fmtPhone(a.p)||d.agentPhone||''});toast(`${a.n} added`);});})(),
       field('Agent phone','agentPhone','tel'),
       d.agentPhone&&telHref(d.agentPhone)?h('div',{style:'align-self:end;padding-bottom:8px'},'Call agent: ',telLink(d.agentPhone),smsHref(d.agentPhone)?[' · ',smsLink(d.agentPhone,'Text agent')]:null):null,
-      field('Agent email','agentEmail','email',{full:true})));
+      field('Agent email','agentEmail','email',{full:true}),
+      h('div',{class:'mgroup full',text:'Seller’s agent'}),
+      field('Seller’s agent name','sellerAgentName'),
+      field('Seller’s agent phone','sellerAgentPhone','tel'),
+      d.sellerAgentPhone&&telHref(d.sellerAgentPhone)?h('div',{style:'align-self:end;padding-bottom:8px'},'Call: ',telLink(d.sellerAgentPhone),smsHref(d.sellerAgentPhone)?[' · ',smsLink(d.sellerAgentPhone,'Text')]:null):null,
+      field('Seller’s agent email','sellerAgentEmail','email',{full:true}),
+      field('Seller’s agent company','sellerAgentCompany','text',{full:true})));
 
   let loan=null;
   if(stageIdx(d.stage)>=2||d.stage==='closed'){
