@@ -6,6 +6,12 @@
 // Keep it plain and short. Never show a rate without its APR and the full rate disclaimer.
 window.NEWS = [
   {
+    date: "2026-12-22",
+    title: "Is 2027 going to be worse for homebuyers?",
+    text: "2027 housing headlines are getting loud, so I break down what actually matters for Kansas City buyers: your payment, your cash to close, and your plan. Watch the quick video, then call or text me at (913) 687-7247.",
+    link: { url: "https://www.youtube.com/@JasonHomeLoan", label: "Watch on YouTube" }
+  },
+  {
     date: "2026-12-15",
     title: "Stuck on a decision? Let's put it on one page",
     text: "Stuck between two good options? Put more down, or keep cash for the furnace that's older than your dog? Take a price cut, or a seller credit? Pay points, or skip them? Send me the price and the question, and I'll send back a one-page side-by-side with your real numbers. Call or text (913) 687-7247.",
