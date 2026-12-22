@@ -7,6 +7,11 @@
 window.NEWS = [
   {
     date: "2026-12-22",
+    title: "2027 headlines are loud. Your plan matters more",
+    text: "Skip the noise and focus on what you control: your payment, your cash to close and your plan. Thinking about buying in KC next year? Call or text (913) 687-7247 and let's run your numbers."
+  },
+  {
+    date: "2026-12-22",
     title: "Is 2027 going to be worse for homebuyers?",
     text: "2027 housing headlines are getting loud, so I break down what actually matters for Kansas City buyers: your payment, your cash to close, and your plan. Watch the quick video, then call or text me at (913) 687-7247.",
     link: { url: "https://www.youtube.com/@JasonHomeLoan", label: "Watch on YouTube" }
