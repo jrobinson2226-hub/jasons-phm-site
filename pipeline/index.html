@@ -888,6 +888,10 @@ const DISPOS=[
   {k:'skip',l:'Skip',next:'none',quiet:true,skip:true},
 ];
 const CANCEL_REASONS=['Rate','Program','Inspection','Appraisal','Credit'];
+// Why a contract fell through, and the house-specific fields that get cleared with it (the borrower stays on the file)
+const FT_REASONS=['Inspection','Appraisal','Financing','Title','Seller backed out','Buyer backed out','Other'];
+const FT_CLEAR=['contractDate','closeDate','closeTime','inspDate','apprContDate','finContDate','apprDue','lockExp',
+  'price','loanAmt','noteRate','buydown','cltv','sellerAgentName','sellerAgentPhone','sellerAgentEmail','sellerAgentCompany'];
 const DEAD_REASONS=['Went with another lender','Didn’t qualify','Decided not to buy','Stopped responding','Other'];
 const reasonsFor=dp=>dp.k==='dead'?DEAD_REASONS:CANCEL_REASONS;
 const disposFor=(d,item)=>DISPOS.filter(x=>(!x.only||x.only.includes(d.stage))&&(!x.not||!x.not.includes(d.stage))&&(!x.skip||(item&&(item.type==='task'||isNoContact(item))))&&(!x.push||(item&&item.type==='task')));
@@ -933,11 +937,11 @@ function saveQuiet(d,item,dp,note,pushDue){
   toast(dp.push&&pushDue?'Pushed to '+fmtDue(pushDue):dp.skip?'Skipped to '+fmtDue(skipTo().toISOString()):'Note added');
 }
 const FT_DEST={preapproval:'Back to PreApproved (still shopping)',nurture:'Nurture (not looking right now)'};
-function saveLog(d,item,dp,note,nextTitle,nextDue,agent,reason,nextOwner,replaceIds,pushDue){
+function saveLog(d,item,dp,note,nextTitle,nextDue,agent,reason,nextOwner,replaceIds,pushDue,ftReason){
   // agent: null (no email) | {kind,inc} built-in update, note only if inc | {kind:'custom',msg} your own message
   const fire=()=>{if(agent&&agent.kind)setTimeout(()=>sendAgentUpdate(d,agent.kind,agent.kind==='custom'?agent.msg:(agent.inc?note:'')),600);};
   if(dp.quiet){saveQuiet(d,item,dp,note,pushDue);fire();return;}
-  const {patch,st}=logPatch(d,item,dp,note,nextTitle,nextDue,reason,nextOwner,replaceIds);
+  const {patch,st}=logPatch(d,item,dp,note,nextTitle,nextDue,reason,nextOwner,replaceIds,ftReason);
   patchDeal(d,patch);
   S.log=null;S.open=null;S.armDelete=null;render();
   toast(st?`Logged. Moved to ${stageName(st)}`:'Logged');
@@ -946,7 +950,7 @@ function saveLog(d,item,dp,note,nextTitle,nextDue,agent,reason,nextOwner,replace
 }
 // Builds the change a disposition makes (no saving). The "What happens next" preview runs this too,
 // so the preview always matches what Save does.
-function logPatch(d,item,dp,note,nextTitle,nextDue,reason,nextOwner,replaceIds){
+function logPatch(d,item,dp,note,nextTitle,nextDue,reason,nextOwner,replaceIds,ftReason){
   const now=nowIso();let tasks=clone(d.tasks||[]);const patch={};let typedId=null;
   if(item&&item.type==='task')tasks=tasks.map(t=>t.id===item.id?Object.assign(t,{done:true,doneAt:now,doneBy:S.me,disposition:dp.l}):t);
   // Same-day duplicates the user chose to replace: closed out (not counted as their own contact)
@@ -954,13 +958,19 @@ function logPatch(d,item,dp,note,nextTitle,nextDue,reason,nextOwner,replaceIds){
   for(const rid of replaceIds||[]){const t=tasks.find(x=>x.id===rid&&!x.done);if(t){Object.assign(t,{done:true,doneAt:now,doneBy:S.me,disposition:'Replaced'});replaced.push(t.title);}}
   if(item&&item.type==='ms'&&!dp.reason&&!dp.good)patch.milestones={[item.id]:Object.assign({},(d.milestones||{})[item.id]||{},{done:true,doneAt:now,doneBy:S.me})};
   if(dp.clear)tasks=tasks.filter(t=>t.done||t.kind!=='cadence');
+  // Contract fell through: open follow-ups added while under contract were about that house, so they come off (titles kept in the history)
+  const ftOpen=dp.k==='fellthrough'?tasks.filter(t=>!t.done&&t.kind==='manual'&&(t.stage||d.stage)==='realdeal'):[];
+  if(ftOpen.length)tasks=tasks.filter(t=>!ftOpen.includes(t));
   const st=dp.dest?(reason==='nurture'?'nurture':'preapproval'):dispoStage(d,dp);
   if(st)Object.assign(patch,stagePatch(dp.k==='fellthrough'?Object.assign({},d,{pace:null}):d,st,tasks));else patch.tasks=tasks;
   if(dp.k==='fellthrough'){
     // Back to Home Search: clear the old contract and the Real Deal checklist so the next contract starts fresh
-    const ms={};for(const m of MILESTONES)if(m.g==='realdeal')ms[m.k]={done:false,doneAt:null,doneBy:null,due:null};
-    ms.pace={done:false,doneAt:null,doneBy:null,due:null};
-    Object.assign(patch,{milestones:ms,contractDate:'',closeDate:'',closeTime:'',inspDate:'',apprContDate:'',finContDate:'',apprDue:'',lockExp:'',piw:false});
+    const ms={};for(const m of MILESTONES)if(m.g==='realdeal')ms[m.k]={done:false,doneAt:null,doneBy:null,due:null,skipUntil:null,pushedAt:null};
+    ms.pace={done:false,doneAt:null,doneBy:null,due:null,skipUntil:null};
+    Object.assign(patch,{milestones:ms,piw:false});
+    for(const k of FT_CLEAR)patch[k]='';
+    // Kept for the dashboard: when and why it fell through, and what the contract was
+    patch.fellThrough=(d.fellThrough||[]).concat({at:now,by:S.me,reason:ftReason||'',price:d.price||'',loanAmt:d.loanAmt||'',contractDate:d.contractDate||''});
   }
   if(dp.k==='never')patch.neverReached=true;
   if(nextTitle&&nextDue&&!st){patch.tasks=patch.tasks.filter(t=>t.done||t.kind!=='cadence');}
@@ -969,13 +979,18 @@ function logPatch(d,item,dp,note,nextTitle,nextDue,reason,nextOwner,replaceIds){
   // Nurture never runs out: once the 6-month steps are done, a touch every 90 days keeps going
   if(!st&&d.stage==='nurture'&&!patch.tasks.some(t=>!t.done&&t.due&&(t.stage||'nurture')==='nurture'))
     patch.tasks.push({id:uid(),title:'Quarterly nurture touch',due:quietShift(atNine(new Date(now),90)).toISOString(),owner:S.ownerId||S.me,done:false,kind:'cadence',stage:'nurture',from:now});
-  const label=dp.l+(dp.dest?': '+(reason==='nurture'?'to Nurture':'back to PreApproved'):reason?': '+reason:'');
+  const label=dp.l+(dp.dest?': '+(ftReason?ftReason+', ':'')+(reason==='nurture'?'to Nurture':'back to PreApproved'):reason?': '+reason:'');
   if(dp.k==='funded'){const td=dayStr(new Date());patch.fundedAt=now;if(!d.closeDate||d.closeDate>td)patch.closeDate=td;}
   if(dp.reason&&dp.k==='dead'){patch.deadReason=reason||'';patch.deadFrom=d.stage;patch.deadAt=now;}
   else if(dp.reason){patch.cancelReason=reason||'';patch.canceledFrom=d.stage;patch.canceledAt=now;}
   if(st==='dead'&&!dp.reason&&dp.k==='bad')patch.deadAt=now;
   const notes=clone(d.notes||[]);notes.push(Object.assign({at:now,by:S.me,text:label+(note?' - '+note:'')},['never','fellthrough','funded','canceled'].includes(dp.k)?{internal:1}:{}));
   if(replaced.length)notes.push({at:now,by:S.me,internal:1,text:'Replaced (same-day duplicate): '+replaced.join(', ')});
+  if(dp.k==='fellthrough'){
+    const was=[d.price&&'Price '+d.price,d.loanAmt&&'Loan '+d.loanAmt,d.noteRate&&'Rate '+d.noteRate+'%',d.closeDate&&'Closing '+fmtDay(d.closeDate),d.sellerAgentName&&'Seller’s agent '+d.sellerAgentName].filter(Boolean);
+    if(was.length)notes.push({at:now,by:S.me,internal:1,text:'Old contract cleared: '+was.join(' · ')});
+    if(ftOpen.length)notes.push({at:now,by:S.me,internal:1,text:'Follow-ups cleared with the contract: '+ftOpen.map(t=>t.title).join(', ')});
+  }
   patch.notes=notes.slice(-200);
   patch.lastDisposition=label;patch.lastTouchAt=now;
   return {patch,st,typedId};
@@ -994,7 +1009,7 @@ let digestTimer=null,lastDigest='';
 function scheduleDigest(){if(!S.isOwner||!S.ownerId)return;clearTimeout(digestTimer);digestTimer=setTimeout(writeDigest,3000);}
 // Archive a Dead file: keep only what the dashboard needs (dates, reasons, agent, amounts) and drop notes, tasks and checklists
 const ARCHIVE_KEYS=['id','name','stage','stageSince','stageDates','source','agentName','loanAmt','price','contractDate','closeDate','fundedAt','createdAt',
-  'canceledFrom','cancelReason','canceledAt','deadReason','deadFrom','deadAt','lastDisposition','lastTouchAt','neverReached','lane'];
+  'canceledFrom','cancelReason','canceledAt','deadReason','deadFrom','deadAt','lastDisposition','lastTouchAt','neverReached','lane','fellThrough'];
 async function archiveDeal(d){
   const b={archived:true,archivedAt:nowIso(),tasks:[],notes:[],milestones:{},updatedAt:nowIso(),updatedBy:S.me};
   for(const k of ARCHIVE_KEYS)if(d[k]!==undefined)b[k]=clone(d[k]);
@@ -1120,6 +1135,8 @@ function leadSrc(d){
   if(/DPA quiz/i.test(first)&&/^Auto-added/.test(first))return 'DPA quiz';
   return d.source==='Online'?'Online (other)':d.source?'Agent referral / Other':'Not set';
 }
+// Application and Real Deal volume: a file whose contract fell through keeps counting its old loan amount until a new one is entered
+function dVol(d){return dAmt(d.loanAmt)||dAmt(((d.fellThrough||[]).slice(-1)[0]||{}).loanAmt);}
 function dLost(d){
   if(d.stage!=='dead')return null;
   const at=dTs(d.canceledAt)||dTs(d.deadAt)||dTs((d.stageDates||{}).dead);
@@ -1183,8 +1200,8 @@ function dashView(){
   const mtd=new Date(now.getFullYear(),now.getMonth(),1).getTime(),ytd=new Date(now.getFullYear(),0,1).getTime();
   const wk=new Date(now);wk.setHours(0,0,0,0);wk.setDate(wk.getDate()-((wk.getDay()+6)%7));const wkT=wk.getTime();
   const monthName=now.toLocaleDateString([], {month:'long'});
-  const sum=(list,from,fn)=>{const hit=list.filter(d=>{const t=fn(d);return t!=null&&t>=from;});const known=hit.filter(d=>dAmt(d.loanAmt));
-    return {n:hit.length,vol:known.reduce((a,d)=>a+dAmt(d.loanAmt),0),missing:hit.length-known.length};};
+  const sum=(list,from,fn)=>{const hit=list.filter(d=>{const t=fn(d);return t!=null&&t>=from;});const amt=fn===dFundAt?d=>dAmt(d.loanAmt):dVol;const known=hit.filter(d=>amt(d));
+    return {n:hit.length,vol:known.reduce((a,d)=>a+amt(d),0),missing:hit.length-known.length};};
   const rows=[['Applications',dAppAt],['Real Deals',dRealAt],['Fundings',dFundAt]].map(([l,fn])=>({l,m:sum(deals,mtd,fn),y:sum(deals,ytd,fn)}));
   const volCell=x=>x.n?(x.vol?dMoney(x.vol):'—')+(x.missing?` (${x.missing} without loan amt)`:''):'—';
   const active=['lead','opp','prequal','preapproval','realdeal','nurture'];
@@ -1195,6 +1212,8 @@ function dashView(){
   const closingThisMonth=rd.filter(d=>{const t=dTs(d.closeDate);return t!=null&&new Date(t).getMonth()===now.getMonth()&&new Date(t).getFullYear()===now.getFullYear();});
   const moved=['lead','opp','prequal','preapproval','realdeal','closed','nurture','dead'].map(k=>({k,n:deals.filter(d=>{const t=dTs((d.stageDates||{})[k]);return t!=null&&t>=wkT;}).length}));
   const lost={};for(const d of deals){const x=dLost(d);if(x&&x.at!=null&&x.at>=ytd)lost[x.why]=(lost[x.why]||0)+1;}
+  const ft={};for(const d of deals)for(const x of d.fellThrough||[]){const t=dTs(x.at);if(t!=null&&t>=ytd){const k=x.reason||'No reason';ft[k]=(ft[k]||0)+1;}}
+  const ftRows=Object.entries(ft).sort((a,b)=>b[1]-a[1]);
   const lostRows=Object.entries(lost).sort((a,b)=>b[1]-a[1]);
   const tile=(l,v,sub)=>h('div',{class:'tile'},h('div',{class:'l',text:l}),h('div',{class:'v',text:v}),sub?h('div',{class:'s',text:sub}):null);
   return h('div',{class:'dash'},
@@ -1217,6 +1236,9 @@ function dashView(){
       h('div',{class:'dgrid',style:'grid-template-columns:repeat(auto-fit,minmax(112px,1fr))'},moved.map(m=>tile(stageName(m.k),String(m.n))))),
     funnelSection(deals,ytd),
     agentsSection(deals,ytd),
+    h('section',{class:'sec'},h('h2',{text:'Why contracts fell through this year'}),
+      h('div',{class:'note',style:'margin-bottom:8px',text:'The contract ended but the borrower stayed in the pipeline.'}),
+      ftRows.length?h('table',{class:'dtable'},h('tbody',{},ftRows.map(([w,n])=>h('tr',{},h('td',{text:w}),h('td',{text:String(n)}))))):h('div',{class:'note',text:'None logged this year.'})),
     h('section',{class:'sec'},h('h2',{text:'Why files were lost this year'}),
       lostRows.length?h('table',{class:'dtable'},h('tbody',{},lostRows.map(([w,n])=>h('tr',{},h('td',{text:w}),h('td',{text:String(n)}))))):h('div',{class:'note',text:'No lost files this year.'})));
 }
@@ -1567,13 +1589,14 @@ function logCard(d){
 
   const pick=k=>{S.log=Object.assign({dealId:d.id},item?{type:item.type,id:item.id}:{},{dispo:k});render();};
   const cancelBtn=[disposFor(d).some(x=>x.k==='funded')?h('button',{class:'btn ghost',type:'button',style:'color:var(--ok)',onclick:()=>pick('funded'),text:'Funded?'}):null,
+    disposFor(d).some(x=>x.k==='fellthrough')?h('button',{class:'btn ghost',type:'button',style:'color:var(--late)',onclick:()=>pick('fellthrough'),text:'Contract fell through?'}):null,
     disposFor(d).some(x=>x.k==='canceled')?h('button',{class:'btn ghost',type:'button',style:'color:var(--late)',onclick:()=>pick('canceled'),text:'File canceled?'}):null];
-  if(item&&item.type==='ms'&&item.id==='pace'&&dk!=='canceled'&&dk!=='funded'){
+  if(item&&item.type==='ms'&&item.id==='pace'&&dk!=='canceled'&&dk!=='funded'&&dk!=='fellthrough'){
     return h('section',{class:'sec log'},head,
       h('div',{class:'note',text:'Suzanne sent the certificate, so this file is in Home Search. Pick how often to check in with the borrower and/or agent:'}),
       h('div',{class:'logrow',style:'gap:8px;flex-wrap:wrap'},Object.entries(PACE).map(([k,v])=>h('button',{class:'btn'+(k==='medium'?' primary':''),type:'button',disabled:!S.isOwner,onclick:()=>{setPace(d,k);S.log=null;S.open=null;render();},text:`${v.l} · ${v.hint.toLowerCase()}`}))),cancelBtn);
   }
-  if(item&&item.type==='ms'&&item.id==='fundConf'&&dk!=='canceled'&&dk!=='funded'){
+  if(item&&item.type==='ms'&&item.id==='fundConf'&&dk!=='canceled'&&dk!=='funded'&&dk!=='fellthrough'){
     const fk='fc-'+d.id;
     const nd=h('input',{id:fk,'data-keep':fk,type:'date','aria-label':'New close date',min:dayStr(new Date())});
     const fErr=h('div',{class:'err','aria-live':'polite'});
@@ -1589,7 +1612,7 @@ function logCard(d){
           patchDeal(d,{closeDate:nd.value,notes:pqNote(d,`Closing moved to ${fmtDay(nd.value)}. Not funded yet.`)});
           S.log=null;S.open=null;render();toast('Close date moved to '+fmtDay(nd.value));},text:'Save new close date'})));
   }
-  if(item&&item.type==='ms'&&dk!=='canceled'&&dk!=='funded'){
+  if(item&&item.type==='ms'&&dk!=='canceled'&&dk!=='funded'&&dk!=='fellthrough'){
     const mk='ms-'+d.id+'-'+item.id;
     const mNote=h('textarea',{id:'lg-mn-'+mk,'data-keep':'lg-mn-'+mk,placeholder:'Note (optional)','aria-label':'Note'});
     const mT=h('input',{id:'lg-mt-'+mk,'data-keep':'lg-mt-'+mk,placeholder:'Next follow-up (optional)','aria-label':'Next follow-up'});
@@ -1672,7 +1695,7 @@ function logCard(d){
   const pills=h('div',{class:'pills',role:'radiogroup','aria-label':'Disposition'},disposFor(d,item).map(x=>h('button',{type:'button',role:'radio','aria-checked':String(x.k===dk),class:'pill'+(x.k===dk?' on':'')+(x.k==='dead'||x.k==='canceled'?' bad':'')+(x.good?' good':''),onclick:()=>pick(x.k),text:x.l})));
   const kp=`${d.id}-${dk||'none'}`;
   const note=h('textarea',{id:'lg-note-'+d.id,'data-keep':'lg-note-'+d.id,placeholder:'What happened? (they said, next steps)','aria-label':'Notes'});
-  let nextBlock=null,titleIn=null,dueIn=null,reasonIn=null,ownerIn=null,pvSim=null,pvKey='',pushIn=null;
+  let nextBlock=null,titleIn=null,dueIn=null,reasonIn=null,ftIn=null,ownerIn=null,pvSim=null,pvKey='',pushIn=null;
   if(dp&&dp.push){
     pushIn=h('input',{id:'lg-push-'+d.id,'data-keep':'lg-push-'+d.id,type:'datetime-local',value:toLocalInput(nextOpen(2).toISOString()),'aria-label':'Push to'});
     nextBlock=h('div',{class:'nextblock'},h('div',{class:'nextrow'},h('label',{},'Push to',pushIn)),
@@ -1686,8 +1709,9 @@ function logCard(d){
     const lines=[];
     if(dp.dest){
       reasonIn=h('select',{id:'lg-ft-'+d.id,'data-keep':'lg-ft-'+d.id,'aria-label':'Where the file goes',required:true},h('option',{value:'',text:'Pick one'}),Object.entries(FT_DEST).map(([v,l])=>h('option',{value:v,text:l})));
-      lines.push(h('div',{class:'nextrow'},h('label',{},'Where does the file go?',reasonIn)));
-      lines.push(h('div',{class:'outcome',text:'The contract dates and Real Deal checklist are cleared. Back to PreApproved: pick a new Home Search pace. Nurture: touches every 30 days. No agent email.'}));
+      ftIn=h('select',{id:'lg-fr-'+d.id,'data-keep':'lg-fr-'+d.id,'aria-label':'Why the contract fell through',required:true},h('option',{value:'',text:'Pick a reason'}),FT_REASONS.map(r=>h('option',{value:r,text:r})));
+      lines.push(h('div',{class:'nextrow'},h('label',{},'Why did it fall through?',ftIn),h('label',{},'Where does the file go?',reasonIn)));
+      lines.push(h('div',{class:'outcome',text:'Clears the old contract: dates, price, loan amount, rate, seller’s agent, Real Deal checklist and any follow-ups added while under contract. The borrower, referring agent, program and notes stay, and the old numbers are saved in the history. Back to PreApproved: pick a new Home Search pace. Nurture: touches every 30 days. No agent email.'}));
     }
     if(dp.reason){
       const rl=dp.k==='dead'?'Why it’s not moving forward':'Why the file canceled';
@@ -1710,7 +1734,7 @@ function logCard(d){
     // What happens next: rebuilt as the follow-up, date, owner or destination changes
     pvKey=`${d.id}|${item?item.type+':'+item.id:''}|${dk}`;
     pvSim=()=>{const t=titleIn.value.trim(),dv=dueIn.value;const due=t&&dv&&!isNaN(new Date(dv))?new Date(dv).toISOString():null;
-      const r=logPatch(d,item,dp,'',due?t:'',due,reasonIn?reasonIn.value:'',ownerIn?ownerIn.value:'',[]);
+      const r=logPatch(d,item,dp,'',due?t:'',due,reasonIn?reasonIn.value:'',ownerIn?ownerIn.value:'',[],ftIn?ftIn.value:'');
       return {sim:deepMerge(clone(d),r.patch),typedId:r.typedId};};
     const pv=h('div',{class:'pvwrap'});
     const upd=()=>{try{
@@ -1731,6 +1755,7 @@ function logCard(d){
     const t=titleIn?titleIn.value.trim():'';const dv=dueIn?dueIn.value:'';
     if(dp.next&&dp.next.pick&&!dv){err.textContent='Pick the date and time they asked you to call back.';return;}
     if(t&&!dv){err.textContent='Add a date and time for the next follow-up.';return;}
+    if(dp.dest&&!(ftIn&&ftIn.value)){err.textContent='Pick why the contract fell through.';return;}
     if(dp.dest&&!(reasonIn&&reasonIn.value)){err.textContent='Pick where the file goes.';return;}
     if(dp.reason&&!(reasonIn&&reasonIn.value)){err.textContent=dp.k==='dead'?'Pick why it’s not moving forward.':'Pick why the file canceled.';return;}
     const agent=agentChoice(d,aKind,err);if(agent===false)return;
@@ -1738,7 +1763,7 @@ function logCard(d){
     if(dp.push){const pv=pushIn?pushIn.value:'';if(!pv){err.textContent='Pick the date and time to push this follow-up to.';return;}
       const pd=new Date(pv);if(isNaN(pd)||pd.getTime()<=Date.now()){err.textContent='Pick a date and time in the future.';return;}pushDue=pd.toISOString();}
     let rids=[];if(pvSim){try{const {sim,typedId}=pvSim();rids=replaceIdsFor(sim,typedId,pvKey,true);}catch(e){console.warn('preview',e);}}
-    saveLog(d,item,dp,note.value.trim(),t,dv?new Date(dv).toISOString():null,agent,reasonIn?reasonIn.value:'',ownerIn?ownerIn.value:'',rids,pushDue);
+    saveLog(d,item,dp,note.value.trim(),t,dv?new Date(dv).toISOString():null,agent,reasonIn?reasonIn.value:'',ownerIn?ownerIn.value:'',rids,pushDue,ftIn?ftIn.value:'');
   },text:dp?'Save':'Pick a disposition'});
   return h('section',{class:'sec log'},head,
     d.lastDisposition?h('div',{class:'note',text:`Last: ${d.lastDisposition}`+(d.lastTouchAt?' · '+new Date(d.lastTouchAt).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'')}):null,
