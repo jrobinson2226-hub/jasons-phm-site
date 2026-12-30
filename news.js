@@ -6,6 +6,12 @@
 // Keep it plain and short. Never show a rate without its APR and the full rate disclaimer.
 window.NEWS = [
   {
+    date: "2026-12-31",
+    title: "Be honest: what stopped you from buying in 2026?",
+    text: "Be honest: what stopped you from buying in 2026?\n\nA) Savings\nB) Credit\nC) The market\nD) My couch is perfectly happy where it is\n\nHere's the thing: A, B and C usually aren't \"never.\" They're \"not yet,\" and most of them come with a plan. Savings? There are down payment assistance programs in Kansas and Missouri you may qualify for. Credit? Some fixes take a few months, which is exactly why January is a good time to start. The market? Let's look at your real numbers instead of the headlines.\n\nD, I respect you. The couch can come with you.\n\nWant 2027 to be the year? Call or text me at (913) 687-7247 or start at jasonhomeloan.com.",
+    images: ["social/2026-12-31/stopped-you-2026.jpg"]
+  },
+  {
     date: "2026-12-22",
     title: "2027 headlines are loud. Your plan matters more",
     text: "Skip the noise and focus on what you control: your payment, your cash to close and your plan. Thinking about buying in KC next year? Call or text (913) 687-7247 and let's run your numbers."
