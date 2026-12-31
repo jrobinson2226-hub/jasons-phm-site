@@ -6,6 +6,12 @@
 // Keep it plain and short. Never show a rate without its APR and the full rate disclaimer.
 window.NEWS = [
   {
+    date: "2027-01-05",
+    title: "Buying a house in 2027? I have 5 questions first.",
+    text: "I ask every buyer these:\n\n1. Why now, and what happens if you don't move?\n2. What monthly payment feels comfortable?\n3. How much cash do you want to use, and how much do you want to keep?\n4. How are you paid, and is anything about to change?\n5. What has to happen before you can buy?\n\nThere are no wrong answers. Okay, there's one: \"We're buying a truck first.\"\n\nIf you can answer all 5, you're further along than you think. If you can't, that's normal. We'll figure it out together and make a plan from there.\n\nCall or text me at (913) 687-7247.",
+    images: ["social/2027-01-05/five-questions-1.jpg", "social/2027-01-05/five-questions-2.jpg", "social/2027-01-05/five-questions-3.jpg", "social/2027-01-05/five-questions-4.jpg"]
+  },
+  {
     date: "2026-12-31",
     title: "Be honest: what stopped you from buying in 2026?",
     text: "Be honest: what stopped you from buying in 2026?\n\nA) Savings\nB) Credit\nC) The market\nD) My couch is perfectly happy where it is\n\nHere's the thing: A, B and C usually aren't \"never.\" They're \"not yet,\" and most of them come with a plan. Savings? There are down payment assistance programs in Kansas and Missouri you may qualify for. Credit? Some fixes take a few months, which is exactly why January is a good time to start. The market? Let's look at your real numbers instead of the headlines.\n\nD, I respect you. The couch can come with you.\n\nWant 2027 to be the year? Call or text me at (913) 687-7247 or start at jasonhomeloan.com.",
